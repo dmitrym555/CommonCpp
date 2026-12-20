@@ -101,6 +101,8 @@ std::string utf8(const std::wstring& wstr);
 std::wstring utf8( const std::string& s );
 std::wstring utf8( const char* s );
 
+std::wstring utf8(std::string_view s);
+
 int utf8_to_cp1251(const std::string& src, char* out, int bufsize );
 int cp1251_to_utf8(char *out, const char *in, int buflen);
 void cp1251_to_utf8( const std::string& s, std::string& out );

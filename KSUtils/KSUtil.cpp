@@ -29,6 +29,8 @@
 #include <cstring>
 #include <thread>
 
+#include <string_view>
+
 #include <stdlib.h>
 
 #include "../crc32/crc32.hpp"
@@ -241,6 +243,64 @@ std::wstring utf8( const std::string& s ) {
     return ws;
 }
 
+
+std::wstring utf8(std::string_view s)
+{
+    std::wstring out;
+    out.reserve(s.size());
+
+    size_t i = 0;
+    while (i < s.size()) {
+        uint8_t c = static_cast<uint8_t>(s[i]);
+        uint32_t cp = 0xFFFD;
+        size_t len = 1;
+
+        if (c < 0x80) {
+            cp = c;
+        } else if ((c & 0xE0) == 0xC0 && i + 1 < s.size()) {
+            uint8_t c1 = static_cast<uint8_t>(s[i + 1]);
+            if ((c1 & 0xC0) == 0x80) {
+                cp = ((c & 0x1F) << 6) | (c1 & 0x3F);
+                if (cp >= 0x80) len = 2; else cp = 0xFFFD;
+            }
+        } else if ((c & 0xF0) == 0xE0 && i + 2 < s.size()) {
+            uint8_t c1 = static_cast<uint8_t>(s[i + 1]);
+            uint8_t c2 = static_cast<uint8_t>(s[i + 2]);
+            if ((c1 & 0xC0) == 0x80 && (c2 & 0xC0) == 0x80) {
+                cp = ((c & 0x0F) << 12) | ((c1 & 0x3F) << 6) | (c2 & 0x3F);
+                if (cp >= 0x800 && !(cp >= 0xD800 && cp <= 0xDFFF)) len = 3;
+                else cp = 0xFFFD;
+            }
+        } else if ((c & 0xF8) == 0xF0 && i + 3 < s.size()) {
+            uint8_t c1 = static_cast<uint8_t>(s[i + 1]);
+            uint8_t c2 = static_cast<uint8_t>(s[i + 2]);
+            uint8_t c3 = static_cast<uint8_t>(s[i + 3]);
+            if ((c1 & 0xC0) == 0x80 && (c2 & 0xC0) == 0x80 && (c3 & 0xC0) == 0x80) {
+                cp = ((c & 0x07) << 18) | ((c1 & 0x3F) << 12) |
+                     ((c2 & 0x3F) << 6) | (c3 & 0x3F);
+                if (cp >= 0x10000 && cp <= 0x10FFFF) len = 4;
+                else cp = 0xFFFD;
+            }
+        }
+
+        i += len;
+
+        if constexpr (sizeof(wchar_t) == 2) {
+            if (cp <= 0xFFFF) {
+                out.push_back(static_cast<wchar_t>(cp));
+            } else {
+                cp -= 0x10000;
+                out.push_back(static_cast<wchar_t>(0xD800 | (cp >> 10)));
+                out.push_back(static_cast<wchar_t>(0xDC00 | (cp & 0x3FF)));
+            }
+        } else {
+            out.push_back(static_cast<wchar_t>(cp));
+        }
+    }
+    return out;
+}
+
+
 std::wstring utf8( const char* s ) {
     return utf8( (std::string)s );
 }
@@ -248,7 +308,7 @@ std::wstring utf8( const char* s ) {
 std::wstring fromBytes( const std::string& s ) {
     std::wstring res;
     try {
-        res = utf8( s );
+        res = utf8( (std::string_view)s );
     }
     catch ( const std::runtime_error& err ) {
         res = utf8( cp1251_to_utf8( s ) );
