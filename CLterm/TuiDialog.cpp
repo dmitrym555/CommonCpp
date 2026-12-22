@@ -3,7 +3,7 @@
 #include <algorithm>
 #include "CLUtils.h"
 
-#include "../CommonCpp/Platform/Platform.h"
+#include "../Platform/Platform.h"
 
 namespace {
     // Палитра диалогов (согласована с тёмно-серой темой панелей)
@@ -42,143 +42,283 @@ void TuiLabel::render(int dialog_x, int dialog_y, bool /*focused*/)
 //
 // ======================== TuiInput ========================
 //
+namespace {
+    // Цвета TuiInput (согласованы с общей палитрой диалогов)
+    constexpr uint8_t SEL_BG          = 31;  // Фон выделенного текста (спокойный сине-бирюзовый)
+    constexpr uint8_t SEL_FG          = 255; // Ярко-белый текст в выделении
+} // namespace
+
 TuiInput::TuiInput(int x, int y, int w, std::string initial)
     : TuiWidget(x, y, w, 1, true), text_(std::move(initial))
 {
     cursor_byte_ = text_.size();
+    // Если передан начальный текст — сразу выделяем его целиком
+    sel_anchor_byte_ = text_.empty() ? cursor_byte_ : 0;
 }
 
-void TuiInput::setText(std::string text)
+void TuiInput::setText(std::string text, bool select_all)
 {
     text_ = std::move(text);
     cursor_byte_ = text_.size();
+    sel_anchor_byte_ = (select_all && !text_.empty()) ? 0 : cursor_byte_;
     scroll_chars_ = 0;
 }
 
+void TuiInput::selectAll()
+{
+    sel_anchor_byte_ = 0;
+    cursor_byte_ = text_.size();
+}
+
+std::pair<size_t, size_t> TuiInput::selectionRange() const
+{
+    if (sel_anchor_byte_ <= cursor_byte_) {
+        return {sel_anchor_byte_, cursor_byte_};
+    }
+    return {cursor_byte_, sel_anchor_byte_};
+}
+
+bool TuiInput::deleteSelection()
+{
+    if (!hasSelection()) {
+        return false;
+    }
+    auto [start, end] = selectionRange();
+    text_.erase(start, end - start);
+    cursor_byte_ = start;
+    sel_anchor_byte_ = start;
+    return true;
+}
+
+size_t TuiInput::prevUtf8Byte(size_t pos) const
+{
+    if (pos == 0) return 0;
+    --pos;
+    while (pos > 0 && (static_cast<unsigned char>(text_[pos]) & 0xC0) == 0x80) {
+        --pos;
+    }
+    return pos;
+}
+
+size_t TuiInput::nextUtf8Byte(size_t pos) const
+{
+    if (pos >= text_.size()) return text_.size();
+    size_t cb = utf8CharBytes(static_cast<unsigned char>(text_[pos]));
+    return std::min(text_.size(), pos + cb);
+}
+
+void TuiInput::insertPastedText(std::string_view raw_text, size_t max_chars)
+{
+    constexpr std::string_view paste_start = "[200~";
+    constexpr std::string_view paste_end   = "[201~";
+
+    if (raw_text.starts_with(paste_start)) {
+        raw_text.remove_prefix(paste_start.size());
+    }
+    if (size_t end_pos = raw_text.find(paste_end); end_pos != std::string_view::npos) {
+        raw_text = raw_text.substr(0, end_pos);
+    }
+
+    std::string clean;
+    clean.reserve(std::min<size_t>(raw_text.size(), max_chars * 4));
+
+    size_t added_chars = 0;
+    size_t i = 0;
+
+    while (i < raw_text.size() && added_chars < max_chars) {
+        unsigned char c = static_cast<unsigned char>(raw_text[i]);
+        if (c < 32 || c == 0x7F) {
+            ++i;
+            continue;
+        }
+        size_t cb = utf8CharBytes(c);
+        if (i + cb > raw_text.size()) {
+            break;
+        }
+        clean.append(raw_text.substr(i, cb));
+        i += cb;
+        ++added_chars;
+    }
+
+    // Если перед вставкой был выделен блок — удаляем его
+    deleteSelection();
+
+    if (!clean.empty()) {
+        text_.insert(cursor_byte_, clean);
+        cursor_byte_ += clean.size();
+        sel_anchor_byte_ = cursor_byte_;
+    }
+}
 
 void TuiInput::render(int dialog_x, int dialog_y, bool focused)
 {
-    uint8_t bg = focused ? INPUT_BG_FOCUS : INPUT_BG;
-    CLCsetColor256(255, bg, false);
+    uint8_t base_bg = focused ? INPUT_BG_FOCUS : INPUT_BG;
 
-    // Считаем позицию курсора в символах
+    // 1. Вычисляем позицию курсора в символах UTF-8 и корректируем горизонтальный скролл
     size_t cursor_char = utf8Len(std::string_view(text_).substr(0, cursor_byte_));
-//    if (cursor_char < scroll_chars_) {
-//        scroll_chars_ = cursor_char;
-//    } else if (cursor_char >= scroll_chars_ + static_cast<size_t>(w_)) {
-//        scroll_chars_ = cursor_char - static_cast<size_t>(w_) + 1;
-//    }
-
-    // Находим байтовое смещение начала видимой области
-    size_t start_byte = 0;
-//    size_t skipped = 0;
-//    while (start_byte < text_.size() && skipped < scroll_chars_) {
-//        start_byte += utf8CharBytes(static_cast<unsigned char>(text_[start_byte]));
-//        ++skipped;
-//    }
-
-    std::string visible = utf8Fit(std::string_view(text_).substr(start_byte), w_);
-    //CLCprint(dialog_x + x_, dialog_y + y_, visible);
-    CLCmove( dialog_x + x_, dialog_y + y_ );
-
-    for ( int iii=0; iii < w_;  ) {
-        int bytes = utf8CharBytes( visible[iii] );
-        CLCprint( visible, iii, bytes );
-        iii += bytes;
+    if (cursor_char < scroll_chars_) {
+        scroll_chars_ = cursor_char;
+    } else if (cursor_char >= scroll_chars_ + static_cast<size_t>(w_)) {
+        scroll_chars_ = cursor_char - static_cast<size_t>(w_) + 1;
     }
 
-    // Подсвечиваем символ под курсором, если поле в фокусе
-    if (focused) {
-        size_t rel_char = cursor_char - scroll_chars_;
-        if (rel_char < static_cast<size_t>(w_)) {
-            std::string under = " ";
-            if (cursor_byte_ < text_.size()) {
-                size_t cb = utf8CharBytes(static_cast<unsigned char>(text_[cursor_byte_]));
-                under = text_.substr(cursor_byte_, cb);
+    // 2. Находим байтовое смещение первого видимого символа
+    size_t byte_pos = 0;
+    size_t skipped = 0;
+    while (byte_pos < text_.size() && skipped < scroll_chars_) {
+        byte_pos = nextUtf8Byte(byte_pos);
+        ++skipped;
+    }
+
+    auto [sel_start, sel_end] = selectionRange();
+    bool has_sel = (sel_start < sel_end);
+
+    // 3. Посимвольно отрисовываем видимую область шириной w_
+    for (int col = 0; col < w_; ++col) {
+        std::string ch = " ";
+        bool in_selection = false;
+        bool is_cursor_cell = focused && (scroll_chars_ + static_cast<size_t>(col) == cursor_char);
+
+        if (byte_pos < text_.size()) {
+            size_t next_pos = nextUtf8Byte(byte_pos);
+            ch = text_.substr(byte_pos, next_pos - byte_pos);
+            if (has_sel && byte_pos >= sel_start && byte_pos < sel_end) {
+                in_selection = true;
             }
-            CLCsetColor256(CURSOR_FG, CURSOR_BG, true);
-            CLCprint(dialog_x + x_ + static_cast<int>(rel_char), dialog_y + y_, under);
+            byte_pos = next_pos;
         }
+
+        if (is_cursor_cell) {
+            CLCsetColor256(CURSOR_FG, CURSOR_BG, true);
+        } else if (in_selection) {
+            CLCsetColor256(SEL_FG, SEL_BG, focused);
+        } else {
+            CLCsetColor256(255, base_bg, false);
+        }
+
+        CLCprint(dialog_x + x_ + col, dialog_y + y_, ch);
     }
 }
 
 bool TuiInput::handleKey(uint64_t key, const char* raw_buf, int raw_len)
 {
     switch (key) {
+        // --- Навигация БЕЗ Shift: снимает выделение и переводит в обычный режим ---
         case KEY_LEFT:
-            if (cursor_byte_ > 0) {
-                --cursor_byte_;
-                while (cursor_byte_ > 0 && (static_cast<unsigned char>(text_[cursor_byte_]) & 0xC0) == 0x80) {
-                    --cursor_byte_;
-                }
+            if (hasSelection()) {
+                auto [start, end] = selectionRange();
+                cursor_byte_ = start;
+                clearSelection();
+            } else {
+                cursor_byte_ = prevUtf8Byte(cursor_byte_);
+                clearSelection();
             }
             return true;
 
         case KEY_RIGHT:
-            if (cursor_byte_ < text_.size()) {
-                cursor_byte_ += utf8CharBytes(static_cast<unsigned char>(text_[cursor_byte_]));
+            if (hasSelection()) {
+                auto [start, end] = selectionRange();
+                cursor_byte_ = end;
+                clearSelection();
+            } else {
+                cursor_byte_ = nextUtf8Byte(cursor_byte_);
+                clearSelection();
             }
             return true;
 
         case KEY_HOME:
             cursor_byte_ = 0;
+            clearSelection();
             return true;
 
         case KEY_END:
             cursor_byte_ = text_.size();
+            clearSelection();
             return true;
 
+        // --- Навигация С Shift: расширяет/сужает выделение от sel_anchor_byte_ ---
+        case SHIFT_LEFT:
+            cursor_byte_ = prevUtf8Byte(cursor_byte_);
+            return true;
+
+        case SHIFT_RIGHT:
+            cursor_byte_ = nextUtf8Byte(cursor_byte_);
+            return true;
+
+        case SHIFT_HOME:
+            cursor_byte_ = 0;
+            return true;
+
+        case SHIFT_END:
+            cursor_byte_ = text_.size();
+            return true;
+
+        // --- Выделить всё по Ctrl+A ---
+        case CTRL_A:
+            selectAll();
+            return true;
+
+        // --- Удаление по Backspace / Delete / Esc ---
         case KEY_BACKSPACE:
         case 0x08:
-            if (cursor_byte_ > 0) {
-                size_t prev = cursor_byte_ - 1;
-                while (prev > 0 && (static_cast<unsigned char>(text_[prev]) & 0xC0) == 0x80) {
-                    --prev;
-                }
+            if (!deleteSelection() && cursor_byte_ > 0) {
+                size_t prev = prevUtf8Byte(cursor_byte_);
                 text_.erase(prev, cursor_byte_ - prev);
                 cursor_byte_ = prev;
+                clearSelection();
             }
             return true;
 
         case KEY_DELETE:
-            if (cursor_byte_ < text_.size()) {
-                size_t cb = utf8CharBytes(static_cast<unsigned char>(text_[cursor_byte_]));
-                text_.erase(cursor_byte_, cb);
+            if (!deleteSelection() && cursor_byte_ < text_.size()) {
+                size_t next = nextUtf8Byte(cursor_byte_);
+                text_.erase(cursor_byte_, next - cursor_byte_);
+                clearSelection();
             }
             return true;
 
+        case KEY_ESC:
+            // Если есть выделенный блок (в том числе начальный текст) — удаляем его;
+            // если выделения нет — возвращаем false, чтобы TuiDialog закрыл окно по Esc
+            if (deleteSelection()) {
+                return true;
+            }
+            return false;
+
+        // --- Вставка из буфера обмена ---
         case CTRL_V:
         case SHIFT_INS:
-        case 0x5B323B327E: { // \e[2;2~ (стандартный xterm Shift+Insert)
+        case 0x5B323B327E: {
             std::string clip = xclipGet();
             if (!clip.empty()) {
-                insertPastedText(clip, max_paste_chars_);
+                insertPastedText(clip, 20);
             }
             return true;
         }
 
+        // --- Печатные символы и Bracketed Paste ---
         default: {
             if (!raw_buf || raw_len <= 0) {
                 return false;
             }
             std::string_view sv(raw_buf, static_cast<size_t>(raw_len));
 
-            // 1. Вставка через Bracketed Paste (\e[200~ ... \e[201~)
             if (sv.starts_with("[200~")) {
-                insertPastedText(sv, max_paste_chars_);
+                insertPastedText(sv, 20);
                 return true;
             }
 
-            // 2. Обычный одиночный ввод (ASCII или UTF-8 символ) или вставка без скобок
             if (isPrintableInput(raw_buf, raw_len)) {
-                insertPastedText(sv, max_paste_chars_);
+                deleteSelection();
+                text_.insert(cursor_byte_, raw_buf, static_cast<size_t>(raw_len));
+                cursor_byte_ += static_cast<size_t>(raw_len);
+                clearSelection();
                 return true;
             }
             return false;
         }
     }
 }
-
 
 
 //
@@ -283,7 +423,6 @@ bool TuiListBox::handleKey(uint64_t key, const char* /*raw_buf*/, int /*raw_len*
         case KEY_END:
             selected_ = static_cast<int>(items_.size()) - 1;
             return true;
-        case KEY_ENTER:
         case KEY_RETURN:
             if (on_activate_) on_activate_(selected_);
             return true;
@@ -480,60 +619,5 @@ int TuiDialog::exec() {
     }
     return result_;
 }
-
-
-void TuiInput::insertPastedText(std::string_view raw_text, size_t max_chars)
-{
-    // Снимаем маркеры Bracketed Paste ("[200~" в начале и "[201~" в конце),
-    // так как CLCGetKey уже отрезал начальный байт ESC (0x1B)
-    constexpr std::string_view paste_start = "[200~";
-    constexpr std::string_view paste_end   = "[201~";
-
-    if (raw_text.starts_with(paste_start)) {
-        raw_text.remove_prefix(paste_start.size());
-    }
-    if (size_t end_pos = raw_text.find(paste_end); end_pos != std::string_view::npos) {
-        raw_text = raw_text.substr(0, end_pos);
-    }
-
-    std::string clean;
-    clean.reserve(std::min<size_t>(raw_text.size(), max_chars * 4));
-
-    size_t added_chars = 0;
-    size_t i = 0;
-
-    while (i < raw_text.size() && added_chars < max_chars) {
-        unsigned char c = static_cast<unsigned char>(raw_text[i]);
-
-        // Пропускаем управляющие символы (\r, \n, \t, ESC и т.д.)
-        if (c < 32 || c == 0x7F) {
-            ++i;
-            continue;
-        }
-
-        size_t cb = utf8CharBytes(c);
-        if (i + cb > raw_text.size()) {
-            break; // Защита от обрезанного на границе буфера UTF-8 символа
-        }
-
-        clean.append(raw_text.substr(i, cb));
-        i += cb;
-        ++added_chars;
-    }
-
-    if (!clean.empty()) {
-        text_.insert(cursor_byte_, clean);
-        cursor_byte_ += clean.size();
-    }
-}
-
-
-
-
-
-
-
-
-
 
 

@@ -19,7 +19,7 @@
 #define KEY_HOME        0x5B48          /* home key */
 #define KEY_DELETE      0x5B337E        /* delete key */
 #define KEY_BACKSPACE   0x7F            /* backspace key */
-#define KEY_ENTER       0x0A            /* enter/send key */
+#define KEY_ENTER       0x0D            /* enter/send key */
 #define KEY_TAB         0x09            /* tab key */
 #define KEY_ESC         0x1B            /* single Escape key */
 
@@ -75,7 +75,6 @@
 
 #define CTRL_BACKSLASH  0x1C            /* Ctrl+\ (Directory hotlist) */
 
-#define KEY_ENTER       0x0A            /* enter/send key (\n) */
 #define KEY_RETURN      0x0D            /* carriage return (\r) */
 #define CTRL_S          19              /* Ctrl+S (Quick search in panel) */
 
@@ -93,6 +92,14 @@ constexpr uint64_t SHIFT_ENTER          = 0x5B31333B3275ULL;     // Shift+Enter 
 constexpr uint64_t SHIFT_ENTER_ALT      = 0x5B32373B323B3133ULL; // Shift+Enter (modifyOtherKeys)
 
 constexpr uint64_t CTRL_A = 0x01; // Ctrl+A (работает в любой раскладке)
+
+#define SHIFT_F5        0x5B31353B327E  /* \e[15;2~ */
+#define SHIFT_F6        0x5B31373B327E  /* \e[17;2~ */
+
+#define KEY_INS         0x5B327E        /* \e[2~ (Insert) */
+#define SHIFT_PGUP      0x5B353B327E    /* \e[5;2~ (Shift+PgUp) */
+#define SHIFT_PGDOWN    0x5B363B327E    /* \e[6;2~ (Shift+PgDown) */
+
 
 #define KEY_RESIZE      0x5B524553      /* Window resize event (SIGWINCH) */
 
@@ -158,6 +165,9 @@ std::string CLCkeyname(int chr);
 int CLCGetKey(char* outbuf);
 
 #endif // CLCTERM_H
+
+
+
 
 
 

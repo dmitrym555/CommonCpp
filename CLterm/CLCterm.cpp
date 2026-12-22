@@ -12,7 +12,7 @@
 #include <termios.h>
 #include <unistd.h>
 
-#include "../CommonCpp/KSUtils/KSUtil.h"
+#include "../KSUtils/KSUtil.h"
 
 #include <csignal>
 #include <sys/signalfd.h>
@@ -91,7 +91,7 @@ void CLCprint(const std::string& str, int pos, int len ) {
     if (str.empty()) {
         return;
     }
-    for ( int iii=pos; (iii < str.length()) && (iii < pos + len); ++iii ) {
+    for ( int iii=pos; (iii < (int)str.length()) && (iii < pos + len); ++iii ) {
         frame_buf += str[iii];
     }
 }
@@ -196,8 +196,8 @@ void CLCresume() {
     frame_buf.clear();
     // Возвращаемся на альтернативный экран, скрываем курсор и очищаем экран
     //writeRaw("\033[?1049h\033[?25l\033[2J\033[H");
-    writeRaw("\033[?1049h\033[?2004h\033[?25l\033[2J\033[H");
-
+    //writeRaw("\033[?1049h\033[?2004h\033[?25l\033[2J\033[H");
+    writeRaw("\033[?1049h\033[?2004h\033[?1l\033[?25l\033[2J\033[H");
 }
 
 int fdWait(int fd, int timeout) {
@@ -267,6 +267,7 @@ int CLCGetKey(char* outbuf) {
     std::memcpy(outbuf, buf + ext, i - ext);
     return i - ext;
 }
+
 
 
 

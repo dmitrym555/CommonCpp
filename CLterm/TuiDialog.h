@@ -74,24 +74,28 @@ public:
     TuiInput(int x, int y, int w, std::string initial = "");
 
     const std::string& text() const { return text_; }
-    void setText(std::string text);
+    void setText(std::string text, bool select_all = true);
+
+    bool hasSelection() const { return sel_anchor_byte_ != cursor_byte_; }
+    void clearSelection() { sel_anchor_byte_ = cursor_byte_; }
+    void selectAll();
+
+    void insertPastedText(std::string_view raw_text, size_t max_chars = 20);
 
     void render(int dialog_x, int dialog_y, bool focused) override;
     bool handleKey(uint64_t key, const char* raw_buf, int raw_len) override;
 
-    void setMaxPasteChars(size_t max_chars) {
-        max_paste_chars_ = max_chars;
-    }
-
 private:
     std::string text_;
-    size_t cursor_byte_ = 0; // Позиция курсора в байтах UTF-8 строки
+    size_t cursor_byte_ = 0;     // Текущая позиция курсора в байтах UTF-8
+    size_t sel_anchor_byte_ = 0; // Опорная точка выделения в байтах (если == cursor_byte_, выделения нет)
     size_t scroll_chars_ = 0;
-    int max_paste_chars_ = 128;
-    int firstSelected_ = 0;
-    int lastSelected_ = 0;
 
-    void insertPastedText(std::string_view raw_text, size_t max_chars);
+    std::pair<size_t, size_t> selectionRange() const;
+    bool deleteSelection();
+
+    size_t prevUtf8Byte(size_t pos) const;
+    size_t nextUtf8Byte(size_t pos) const;
 };
 
 
@@ -209,6 +213,7 @@ private:
 };
 
 #endif // TUIDIALOG_H
+
 
 
 
